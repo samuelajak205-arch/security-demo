@@ -1,5 +1,6 @@
 package com.demo.securitydemo;
 
+import android.accessibilityservice.AccessibilityService;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -59,24 +60,17 @@ public class DemoService extends Service {
             projection = mgr.getMediaProjection(lastResultCode, lastResultData);
 
             projection.registerCallback(new MediaProjection.Callback() {
-                @Override
-                public void onStop() {
-                    stopSelf();
-                }
+                @Override public void onStop() { stopSelf(); }
             }, null);
 
             DisplayMetrics dm = getResources().getDisplayMetrics();
-            int w = dm.widthPixels;
-            int h = dm.heightPixels;
-            int dpi = dm.densityDpi;
+            int w = dm.widthPixels, h = dm.heightPixels, dpi = dm.densityDpi;
 
             reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
             vdisplay = projection.createVirtualDisplay(
-                    "demo-screen",
-                    w, h, dpi,
+                    "demo-screen", w, h, dpi,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    reader.getSurface(), null, null
-            );
+                    reader.getSurface(), null, null);
 
             reader.setOnImageAvailableListener(r -> {
                 Image img = r.acquireLatestImage();
@@ -122,8 +116,7 @@ public class DemoService extends Service {
                     Socket s = ss.accept();
                     new Thread(() -> handleClient(s)).start();
                 }
-            } catch (Exception ignored) {
-            }
+            } catch (Exception ignored) {}
         }).start();
     }
 
@@ -131,38 +124,93 @@ public class DemoService extends Service {
         try {
             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream()));
             String line = in.readLine();
-            if (line == null) {
-                s.close();
-                return;
-            }
+            if (line == null) { s.close(); return; }
+
             String path = line.split(" ")[1];
             OutputStream out = s.getOutputStream();
 
             if (path.equals("/frame")) {
                 byte[] jpg = latestJpeg.get();
                 if (jpg == null) jpg = new byte[0];
-                out.write(("HTTP/1.1 200 OK\r\n" +
-                        "Content-Type: image/jpeg\r\n" +
-                        "Cache-Control: no-store\r\n" +
-                        "Content-Length: " + jpg.length + "\r\n\r\n").getBytes());
+                out.write(("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n" +
+                        "Cache-Control: no-store\r\nContent-Length: " + jpg.length +
+                        "\r\n\r\n").getBytes());
                 out.write(jpg);
+            } else if (path.startsWith("/tap")) {
+                try {
+                    String q = path.contains("?") ? path.split("\\?")[1] : "";
+                    float x = 0, y = 0;
+                    for (String kv : q.split("&")) {
+                        String[] p = kv.split("=");
+                        if (p[0].equals("x")) x = Float.parseFloat(p[1]);
+                        if (p[0].equals("y")) y = Float.parseFloat(p[1]);
+                    }
+                    TapService.tap(x, y);
+                } catch (Exception ignored) {}
+                out.write("HTTP/1.1 200 OK\r\n\r\nOK".getBytes());
+            } else if (path.startsWith("/swipe")) {
+                try {
+                    String q = path.contains("?") ? path.split("\\?")[1] : "";
+                    float x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+                    for (String kv : q.split("&")) {
+                        String[] p = kv.split("=");
+                        if (p[0].equals("x1")) x1 = Float.parseFloat(p[1]);
+                        if (p[0].equals("y1")) y1 = Float.parseFloat(p[1]);
+                        if (p[0].equals("x2")) x2 = Float.parseFloat(p[1]);
+                        if (p[0].equals("y2")) y2 = Float.parseFloat(p[1]);
+                    }
+                    TapService.swipe(x1, y1, x2, y2);
+                } catch (Exception ignored) {}
+                out.write("HTTP/1.1 200 OK\r\n\r\nOK".getBytes());
+            } else if (path.startsWith("/key")) {
+                String act = "";
+                try {
+                    String q = path.contains("?") ? path.split("\\?")[1] : "";
+                    if (q.startsWith("action=")) act = q.substring(7);
+                } catch (Exception ignored) {}
+
+                if (act.equals("back")) TapService.global(AccessibilityService.GLOBAL_ACTION_BACK);
+                else if (act.equals("home")) TapService.global(AccessibilityService.GLOBAL_ACTION_HOME);
+                else if (act.equals("recents")) TapService.global(AccessibilityService.GLOBAL_ACTION_RECENTS);
+                else if (act.equals("notif")) TapService.global(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
+                else if (act.equals("lock") && Build.VERSION.SDK_INT >= 28)
+                    TapService.global(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN);
+
+                out.write("HTTP/1.1 200 OK\r\n\r\nOK".getBytes());
             } else {
-                String html = "<html><body style='margin:0;background:#000;color:#fff'>" +
-                        "<div style='padding:8px'>Security Demo (Test Device) — Live Screen</div>" +
-                        "<img id='i' src='/frame' style='width:100vw;display:block'>" +
+                String html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'>" +
+                        "<style>body{margin:0;background:#000;color:#fff;font-family:sans-serif}" +
+                        ".bar{display:flex;gap:4px;padding:6px;background:#222}" +
+                        ".bar button{flex:1;padding:8px;font-size:13px}" +
+                        "img{width:100vw;display:block;touch-action:manipulation}</style></head><body>" +
+                        "<div class='bar'>" +
+                        "<button onclick=\"fetch('/key?action=back')\">Back</button>" +
+                        "<button onclick=\"fetch('/key?action=home')\">Home</button>" +
+                        "<button onclick=\"fetch('/key?action=recents')\">Recents</button>" +
+                        "<button onclick=\"fetch('/key?action=notif')\">Notif</button>" +
+                        "<button onclick=\"fetch('/key?action=lock')\">Lock</button>" +
+                        "</div>" +
+                        "<div style='padding:4px;font-size:12px'>Security Demo (Test Device) — Tap screen to tap</div>" +
+                        "<img id='i' src='/frame'>" +
                         "<script>" +
-                        "setInterval(()=>{document.getElementById('i').src='/frame?'+Date.now()},700);" +
+                        "const img=document.getElementById('i');" +
+                        "setInterval(()=>{img.src='/frame?'+Date.now()},700);" +
+                        "img.addEventListener('click',e=>{" +
+                        " const r=img.getBoundingClientRect();" +
+                        " const x=Math.round((e.clientX-r.left)/r.width*img.naturalWidth);" +
+                        " const y=Math.round((e.clientY-r.top)/r.height*img.naturalHeight);" +
+                        " fetch('/tap?x='+x+'&y='+y);" +
+                        "});" +
                         "</script></body></html>";
                 byte[] b = html.getBytes();
-                out.write(("HTTP/1.1 200 OK\r\n" +
-                        "Content-Type: text/html\r\n" +
+                out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n" +
                         "Content-Length: " + b.length + "\r\n\r\n").getBytes());
                 out.write(b);
             }
+
             out.flush();
             s.close();
-        } catch (Exception ignored) {
-        }
+        } catch (Exception ignored) {}
     }
 
     private void createChannel() {
@@ -178,7 +226,7 @@ public class DemoService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         return b.setContentTitle("Security Demo ACTIVE")
-                .setContentText("Screen capture running on local port 8080 (TEST)")
+                .setContentText("Screen + remote tap active on port 8080 (TEST)")
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setOngoing(true)
                 .build();
@@ -194,7 +242,5 @@ public class DemoService extends Service {
     }
 
     @Override
-    public IBinder onBind(Intent intent) {
-        return null;
-    }
+    public IBinder onBind(Intent intent) { return null; }
 }
